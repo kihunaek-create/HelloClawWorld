@@ -128,5 +128,63 @@ class StateEngine:
             tasks.append(task)
         return tasks
 
+    def create_request(
+        self,
+        raw_text: str,
+        decomposition: list[dict],
+        screen_context: dict,
+    ) -> int:
+        cursor = self.conn.execute(
+            """INSERT INTO requests (raw_text, decomposition, screen_context, created_at)
+               VALUES (?, ?, ?, ?)""",
+            (raw_text, json.dumps(decomposition), json.dumps(screen_context), self._now())
+        )
+        self.conn.commit()
+        return cursor.lastrowid
+
+    def get_request(self, request_id: int) -> dict:
+        row = self.conn.execute(
+            "SELECT * FROM requests WHERE id = ?", (request_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"Request {request_id} not found")
+        req = dict(row)
+        req["decomposition"] = json.loads(req["decomposition"])
+        req["screen_context"] = json.loads(req["screen_context"])
+        return req
+
+    def record_adjustment(
+        self,
+        task_id: int,
+        category: str,
+        field: str,
+        ai_proposed: int,
+        user_set: int,
+    ) -> None:
+        self.conn.execute(
+            """INSERT INTO adjustments (task_id, category, field, ai_proposed, user_set, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (task_id, category, field, ai_proposed, user_set, self._now())
+        )
+        self.conn.commit()
+
+    def get_adjustments_by_category(self, category: str) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM adjustments WHERE category = ? ORDER BY created_at DESC",
+            (category,)
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_resumable_tasks(self) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM tasks WHERE status IN ('running', 'pending') ORDER BY priority DESC"
+        ).fetchall()
+        tasks = []
+        for row in rows:
+            task = dict(row)
+            task["dependencies"] = json.loads(task["dependencies"])
+            tasks.append(task)
+        return tasks
+
     def close(self) -> None:
         self.conn.close()
